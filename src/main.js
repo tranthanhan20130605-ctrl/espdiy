@@ -20,6 +20,10 @@ let currentResource = null;
 let cachedResources = [];
 let editingId = null;
 
+// =====================================
+// SUPABASE
+// =====================================
+
 if (SUPABASE_URL && SUPABASE_KEY) {
   supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 } else {
@@ -55,6 +59,7 @@ function setStatus(id, message, type = "") {
 function safeUrl(value) {
   try {
     const url = new URL(value);
+
     return ["http:", "https:"].includes(url.protocol)
       ? url.href
       : "";
@@ -62,70 +67,7 @@ function safeUrl(value) {
     return "";
   }
 }
-function getVideoEmbed(url) {
-  try {
-    const parsed = new URL(url);
 
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-      return null;
-    }
-
-    const host = parsed.hostname.replace(/^www\./, "");
-
-    // YouTube
-    if (
-      host === "youtube.com" ||
-      host === "m.youtube.com" ||
-      host === "youtu.be" ||
-      host === "youtube-nocookie.com"
-    ) {
-      let id = "";
-
-      if (host === "youtu.be") {
-        id = parsed.pathname.split("/")[1] || "";
-      } else {
-        id =
-          parsed.searchParams.get("v") ||
-          parsed.pathname.match(/\/(?:embed|shorts|live)\/([^/?]+)/)?.[1] ||
-          "";
-      }
-
-      if (!/^[a-zA-Z0-9_-]{11}$/.test(id)) return null;
-
-      return {
-        type: "iframe",
-        url: `https://www.youtube-nocookie.com/embed/${id}`
-      };
-    }
-
-    // Google Drive
-    if (host === "drive.google.com") {
-      const id =
-        parsed.pathname.match(/\/file\/d\/([^/]+)/)?.[1] ||
-        parsed.searchParams.get("id");
-
-      if (!id || !/^[a-zA-Z0-9_-]+$/.test(id)) return null;
-
-      return {
-        type: "iframe",
-        url: `https://drive.google.com/file/d/${id}/preview`
-      };
-    }
-
-    // Direct video file
-    if (/\.(mp4|webm|ogg)$/i.test(parsed.pathname)) {
-      return {
-        type: "video",
-        url: parsed.href
-      };
-    }
-
-    return null;
-
-  } catch {
-    return null;
-  }
-}
 function makeId() {
   return globalThis.crypto?.randomUUID?.()
     || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -161,6 +103,7 @@ function showHome() {
   content.innerHTML = `
     <section class="hero-content">
       <h2>Chào mừng đến với ESPDIY</h2>
+
       <p class="muted">
         Kho Firmware và Applications dành cho hệ sinh thái ESP.
       </p>
@@ -173,7 +116,9 @@ function showHome() {
 
     <section class="detail-box">
       <h3>Thiết bị hỗ trợ</h3>
-      <p>ESP32-C3 · ESP8266 · ESP32 DevKit V1 · ESP32-S3</p>
+      <p>
+        ESP32-C3 · ESP8266 · ESP32 DevKit V1 · ESP32-S3
+      </p>
     </section>
   `;
 
@@ -207,7 +152,7 @@ async function showList(kind) {
         >
 
         <select id="boardFilter">
-          <option value="">Tất cả bo mạch</option>
+          <option value="">Tất cả thiết bị</option>
           <option>ESP32 DevKit V1</option>
           <option>ESP32-C3</option>
           <option>ESP32-S3</option>
@@ -215,6 +160,7 @@ async function showList(kind) {
           <option>Windows</option>
           <option>Android</option>
           <option>Linux</option>
+          <option>Khác</option>
         </select>
       </div>
 
@@ -255,8 +201,13 @@ async function showList(kind) {
     ?.addEventListener("change", () => renderResourceCards(kind));
 }
 
+// =====================================
+// RESOURCE CARDS
+// =====================================
+
 function renderResourceCards(kind) {
   const list = document.getElementById("resourceList");
+
   if (!list) return;
 
   const search = (
@@ -294,6 +245,7 @@ function renderResourceCards(kind) {
       <h3>${escapeHTML(item.title)}</h3>
 
       <p>Phiên bản: ${escapeHTML(item.version || "Chưa ghi")}</p>
+
       <p>Bo mạch: ${escapeHTML(item.board || "Chưa ghi")}</p>
 
       <button data-id="${escapeHTML(item.id)}">
@@ -314,6 +266,10 @@ function renderResourceCards(kind) {
 }
 
 // =====================================
+// END PART 1
+// =====================================
+
+// =====================================
 // RESOURCE DETAIL
 // =====================================
 
@@ -321,11 +277,12 @@ function showDetail(item) {
   currentResource = item;
 
   const files = getFiles(item);
+
   const images = Array.isArray(item.wiring_images)
     ? item.wiring_images
     : [];
 
-  const video = getVideoEmbed(item.intro_video_url || "");
+  const video = safeUrl(item.intro_video_url || "");
 
   content.innerHTML = `
     <section class="detail-page">
@@ -347,6 +304,7 @@ function showDetail(item) {
             files.length
               ? files.map(file => {
                   const url = safeUrl(file.url || "");
+
                   if (!url) return "";
 
                   return `
@@ -368,10 +326,11 @@ function showDetail(item) {
         item.kind === "firmware"
           ? `
             <section class="flash-section">
+
               <h3>Nạp Firmware</h3>
 
               <p class="muted">
-                Sử dụng Chrome hoặc Edge trên máy tính có hỗ trợ Web Serial.
+                Sử dụng Chrome hoặc Edge có hỗ trợ Web Serial.
               </p>
 
               <label>Chọn file BIN</label>
@@ -389,12 +348,16 @@ function showDetail(item) {
               <input
                 id="flashAddress"
                 class="field"
-                value="${/ESP8266/i.test(item.board || "") ? "0x00000" : "0x10000"}"
+                value="${
+                  /ESP8266/i.test(item.board || "")
+                    ? "0x00000"
+                    : "0x10000"
+                }"
               >
 
               <p class="muted">
-                Chỉ ghi một file BIN tại một địa chỉ khi bạn đã xác nhận
-                đúng cấu trúc firmware và phân vùng của bo mạch.
+                Địa chỉ ghi phải phù hợp với cấu trúc firmware
+                và phân vùng của bo mạch.
               </p>
 
               <button id="flashButton" ${files.length ? "" : "disabled"}>
@@ -406,6 +369,7 @@ function showDetail(item) {
               </p>
 
               <pre id="flashLog"></pre>
+
             </section>
           `
           : ""
@@ -415,32 +379,20 @@ function showDetail(item) {
 
       <section class="detail-box">
         <h3>1. Video giới thiệu</h3>
-${
-  video
-    ? video.type === "iframe"
-      ? `
-        <div class="media-frame">
-          <iframe
-            src="${escapeHTML(video.url)}"
-            title="Video giới thiệu ESPDIY"
-            width="100%"
-            height="400"
-            allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture"
-            allowfullscreen
-            loading="lazy">
-          </iframe>
-        </div>
-      `
-      : `
-        <div class="media-frame">
-          <video controls preload="metadata">
-            <source src="${escapeHTML(video.url)}">
-            Trình duyệt không hỗ trợ video.
-          </video>
-        </div>
-      `
-    : "<p class='muted'>Link video không hợp lệ hoặc chưa có video.</p>"
-}
+
+        ${
+          video
+            ? `
+              <div class="media-frame">
+                <video
+                  controls
+                  preload="metadata"
+                  src="${escapeHTML(video)}"
+                ></video>
+              </div>
+            `
+            : "<p class='muted'>Chưa có video.</p>"
+        }
       </section>
 
       <section class="detail-box">
@@ -450,12 +402,15 @@ ${
           images.length
             ? images.map(url => {
                 const valid = safeUrl(url);
+
                 if (!valid) return "";
 
                 return `
                   <div class="media-frame">
-                    <img src="${escapeHTML(valid)}"
-                      alt="Sơ đồ đấu dây">
+                    <img
+                      src="${escapeHTML(valid)}"
+                      alt="Sơ đồ đấu dây"
+                    >
                   </div>
                 `;
               }).join("")
@@ -466,9 +421,9 @@ ${
       <section class="detail-box">
         <h3>3. Hướng dẫn sử dụng</h3>
 
-        <div class="usage-content">
-          ${escapeHTML(item.usage_instructions || "Chưa có hướng dẫn.")}
-        </div>
+        <div class="usage-content">${escapeHTML(
+          item.usage_instructions || "Chưa có hướng dẫn."
+        )}</div>
       </section>
 
       ${
@@ -500,10 +455,12 @@ ${
 
 async function flashFirmware() {
   const button = document.getElementById("flashButton");
-  const status = document.getElementById("flashStatus");
   const log = document.getElementById("flashLog");
 
+  if (!button || !log || !currentResource) return;
+
   const files = getFiles(currentResource);
+
   const index = Number(
     document.getElementById("flashFileSelect")?.value || 0
   );
@@ -524,8 +481,17 @@ async function flashFirmware() {
     return;
   }
 
-  if (!file?.url || !Number.isSafeInteger(address) || address < 0) {
-    setStatus("flashStatus", "File hoặc địa chỉ ghi không hợp lệ.", "error");
+  if (
+    !file?.url ||
+    !Number.isSafeInteger(address) ||
+    address < 0 ||
+    !/^0x[0-9a-f]+$/i.test(addressText)
+  ) {
+    setStatus(
+      "flashStatus",
+      "File hoặc địa chỉ ghi không hợp lệ.",
+      "error"
+    );
     return;
   }
 
@@ -540,7 +506,9 @@ async function flashFirmware() {
     const response = await fetch(file.url);
 
     if (!response.ok) {
-      throw new Error(`Không tải được BIN: HTTP ${response.status}`);
+      throw new Error(
+        `Không tải được BIN: HTTP ${response.status}`
+      );
     }
 
     const buffer = await response.arrayBuffer();
@@ -557,7 +525,10 @@ async function flashFirmware() {
 
     const base64 = btoa(binary);
 
-    setStatus("flashStatus", "Hãy chọn cổng USB của bo mạch.");
+    setStatus(
+      "flashStatus",
+      "Hãy chọn cổng USB của bo mạch."
+    );
 
     const port = await navigator.serial.requestPort();
 
@@ -565,11 +536,15 @@ async function flashFirmware() {
 
     const terminal = {
       clean() {},
+
       writeLine(value) {
         log.textContent += value + "\n";
       },
+
       write(value) {
-        if (value) log.textContent += value;
+        if (value) {
+          log.textContent += value;
+        }
       }
     };
 
@@ -593,9 +568,11 @@ async function flashFirmware() {
         data: base64,
         address
       }],
+
       flashSize: "keep",
       eraseAll: false,
       compress: true,
+
       reportProgress: (_fileIndex, progress) => {
         setStatus(
           "flashStatus",
@@ -623,7 +600,9 @@ async function flashFirmware() {
 
   } finally {
     try {
-      if (transport) await transport.disconnect();
+      if (transport) {
+        await transport.disconnect();
+      }
     } catch (error) {
       console.warn("USB disconnect:", error);
     }
@@ -631,6 +610,10 @@ async function flashFirmware() {
     button.disabled = false;
   }
 }
+
+// =====================================
+// END PART 2
+// =====================================
 
 // =====================================
 // ADMIN LOGIN
@@ -646,7 +629,9 @@ function showAdmin() {
     content.innerHTML = `
       <section class="admin-login">
         <h2>Quản trị ESPDIY</h2>
-        <p class="status error">Chưa cấu hình Supabase.</p>
+        <p class="status error">
+          Chưa cấu hình Supabase.
+        </p>
       </section>
     `;
     return;
@@ -657,6 +642,7 @@ function showAdmin() {
       <h2>Đăng nhập quản trị</h2>
 
       <form id="loginForm">
+
         <label>Email</label>
 
         <input
@@ -677,6 +663,7 @@ function showAdmin() {
         >
 
         <button type="submit">Đăng nhập</button>
+
       </form>
 
       <p id="loginStatus" class="status"></p>
@@ -687,8 +674,14 @@ function showAdmin() {
     ?.addEventListener("submit", loginAdmin);
 }
 
+// =====================================
+// ADMIN LOGIN PROCESS
+// =====================================
+
 async function loginAdmin(event) {
   event.preventDefault();
+
+  if (!supabase) return;
 
   const email = document.getElementById("adminEmail").value.trim();
   const password = document.getElementById("adminPassword").value;
@@ -715,7 +708,9 @@ async function loginAdmin(event) {
 
   if (adminError || !admin) {
     await supabase.auth.signOut();
+
     currentUser = null;
+    isAdmin = false;
 
     setStatus(
       "loginStatus",
@@ -727,6 +722,7 @@ async function loginAdmin(event) {
   }
 
   isAdmin = true;
+
   showAdminPanel();
 }
 
@@ -735,32 +731,56 @@ async function loginAdmin(event) {
 // =====================================
 
 function showAdminPanel() {
+  if (!isAdmin || !currentUser) {
+    showAdmin();
+    return;
+  }
+
   content.innerHTML = `
     <section class="admin-panel">
+
       <h2>ESPDIY Admin Panel</h2>
 
       <p class="muted">
-        Đăng nhập: ${escapeHTML(currentUser?.email || "")}
+        Đăng nhập: ${escapeHTML(currentUser.email || "")}
       </p>
 
       <div class="admin-toolbar">
-        <button id="addFirmware">+ Firmware</button>
-        <button id="addApplication">+ Application</button>
-        <button id="refreshAdmin" class="secondary-btn">Làm mới</button>
-        <button id="logoutButton" class="secondary-btn">Đăng xuất</button>
+
+        <button id="addFirmware">
+          + Firmware
+        </button>
+
+        <button id="addApplication">
+          + Application
+        </button>
+
+        <button id="refreshAdmin" class="secondary-btn">
+          Làm mới
+        </button>
+
+        <button id="logoutButton" class="secondary-btn">
+          Đăng xuất
+        </button>
+
       </div>
 
       <div id="adminResources">
         <p class="muted">Đang tải...</p>
       </div>
+
     </section>
   `;
 
   document.getElementById("addFirmware")
-    ?.addEventListener("click", () => showResourceForm(null, "firmware"));
+    ?.addEventListener("click", () =>
+      showResourceForm(null, "firmware")
+    );
 
   document.getElementById("addApplication")
-    ?.addEventListener("click", () => showResourceForm(null, "application"));
+    ?.addEventListener("click", () =>
+      showResourceForm(null, "application")
+    );
 
   document.getElementById("refreshAdmin")
     ?.addEventListener("click", loadAdminResources);
@@ -771,9 +791,14 @@ function showAdminPanel() {
   loadAdminResources();
 }
 
+// =====================================
+// LOAD ADMIN RESOURCES
+// =====================================
+
 async function loadAdminResources() {
   const holder = document.getElementById("adminResources");
-  if (!holder) return;
+
+  if (!holder || !isAdmin) return;
 
   const { data, error } = await supabase
     .from("resources")
@@ -789,14 +814,18 @@ async function loadAdminResources() {
 
   if (!rows.length) {
     holder.innerHTML = `
-      <p class="empty-state">Chưa có tài nguyên nào.</p>
+      <p class="empty-state">
+        Chưa có tài nguyên nào.
+      </p>
     `;
     return;
   }
 
   holder.innerHTML = `
     <div class="admin-table-wrap">
+
       <table class="admin-table">
+
         <thead>
           <tr>
             <th>Tên</th>
@@ -810,23 +839,41 @@ async function loadAdminResources() {
         <tbody>
           ${rows.map(item => `
             <tr>
+
               <td>${escapeHTML(item.title)}</td>
+
               <td>${escapeHTML(item.kind)}</td>
+
               <td>${escapeHTML(item.board || "")}</td>
-              <td>${item.published ? "Đã đăng" : "Bản nháp"}</td>
+
               <td>
-                <button class="secondary-btn" data-edit="${escapeHTML(item.id)}">
+                ${item.published ? "Đã đăng" : "Bản nháp"}
+              </td>
+
+              <td>
+
+                <button
+                  class="secondary-btn"
+                  data-edit="${escapeHTML(item.id)}"
+                >
                   Sửa
                 </button>
 
-                <button class="danger-btn" data-delete="${escapeHTML(item.id)}">
+                <button
+                  class="danger-btn"
+                  data-delete="${escapeHTML(item.id)}"
+                >
                   Xóa
                 </button>
+
               </td>
+
             </tr>
           `).join("")}
         </tbody>
+
       </table>
+
     </div>
   `;
 
@@ -852,7 +899,7 @@ async function loadAdminResources() {
 }
 
 // =====================================
-// ADD / EDIT FORM
+// ADD / EDIT RESOURCE FORM
 // =====================================
 
 function showResourceForm(item = null, forcedKind = "firmware") {
@@ -877,101 +924,131 @@ function showResourceForm(item = null, forcedKind = "firmware") {
         ← Quay lại
       </button>
 
-      <h2>${item ? "Sửa tài nguyên" : "Thêm tài nguyên"}</h2>
+      <h2>
+        ${item ? "Sửa tài nguyên" : "Thêm tài nguyên"}
+      </h2>
 
       <form id="resourceForm" class="admin-form">
 
-        <input type="hidden" id="resourceKind"
-          value="${escapeHTML(kind)}">
+        <input
+          type="hidden"
+          id="resourceKind"
+          value="${escapeHTML(kind)}"
+        >
 
         <label>Tên tài nguyên *</label>
-        <input id="resourceTitle" required maxlength="140"
-          value="${escapeHTML(item?.title || "")}">
+
+        <input
+          id="resourceTitle"
+          required
+          maxlength="140"
+          value="${escapeHTML(item?.title || "")}"
+        >
 
         <label>Phiên bản</label>
-        <input id="resourceVersion"
-          value="${escapeHTML(item?.version || "")}">
+
+        <input
+          id="resourceVersion"
+          value="${escapeHTML(item?.version || "")}"
+        >
 
         <label>Bo mạch / nền tảng</label>
-        
-<select id="resourceBoard">
-  ${[
-    "ESP32 DevKit V1",
-    "ESP32-C3",
-    "ESP32-S3",
-    "ESP8266",
-    "Windows",
-    "Android",
-    "Linux",
-    "Khác"
-  ].map(board => `
-    <option ${item?.board === board ? "selected" : ""}>
-      ${board}
-    </option>
-  `).join("")}
-</select>
 
-<label>File ${kind === "firmware" ? "BIN" : "đính kèm"}</label>
+        <select id="resourceBoard">
 
-<input
-  id="resourceFile"
-  type="file"
-  ${kind === "firmware" ? 'accept=".bin"' : ""}
-  ${item ? "" : "required"}
->
+          ${[
+            "ESP32 DevKit V1",
+            "ESP32-C3",
+            "ESP32-S3",
+            "ESP8266",
+            "Windows",
+            "Android",
+            "Linux",
+            "Khác"
+          ].map(board => `
+            <option
+              ${item?.board === board ? "selected" : ""}
+            >
+              ${board}
+            </option>
+          `).join("")}
 
-${
-  files.length
-    ? `<p class="muted">File hiện tại: ${
-        escapeHTML(files.map(f => f.name).join(", "))
-      }</p>`
-    : ""
-}
+        </select>
 
-<label>URL video giới thiệu</label>
-<input
-  id="introVideo"
-  type="url"
-  value="${escapeHTML(item?.intro_video_url || "")}"
-  placeholder="https://..."
->
+        <label>
+          File ${kind === "firmware" ? "BIN" : "đính kèm"}
+        </label>
 
-<label>URL ảnh sơ đồ đấu dây (mỗi dòng một URL)</label>
-<textarea id="wiringImages">${escapeHTML(imageText)}</textarea>
+        <input
+          id="resourceFile"
+          type="file"
+          ${kind === "firmware" ? 'accept=".bin"' : ""}
+          ${item ? "" : "required"}
+        >
 
-<label>Hướng dẫn sử dụng *</label>
-<textarea id="usageInstructions" required>${escapeHTML(
-  item?.usage_instructions || ""
-)}</textarea>
+        ${
+          files.length
+            ? `
+              <p class="muted">
+                File hiện tại:
+                ${escapeHTML(files.map(f => f.name).join(", "))}
+              </p>
+            `
+            : ""
+        }
 
-<label>
-  <input
-    id="resourcePublished"
-    type="checkbox"
-    ${item?.published ? "checked" : ""}
-  >
-  Đăng công khai
-</label>
+        <label>URL video giới thiệu</label>
 
-<div class="form-actions">
-  <button id="saveResource" type="submit">
-    ${item ? "Lưu thay đổi" : "Tải lên"}
-  </button>
+        <input
+          id="introVideo"
+          type="url"
+          value="${escapeHTML(item?.intro_video_url || "")}"
+          placeholder="https://..."
+        >
 
-  <button
-    id="cancelForm"
-    type="button"
-    class="secondary-btn"
-  >
-    Hủy
-  </button>
-</div>
+        <label>
+          URL ảnh sơ đồ đấu dây (mỗi dòng một URL)
+        </label>
 
-<p id="uploadStatus" class="status"></p>
+        <textarea id="wiringImages">${escapeHTML(imageText)}</textarea>
 
-</form>
-</section>
-`;
+        <label>Hướng dẫn sử dụng *</label>
+
+        <textarea id="usageInstructions" required>${escapeHTML(
+          item?.usage_instructions || ""
+        )}</textarea>
+
+        <label>
+          <input
+            id="resourcePublished"
+            type="checkbox"
+            ${item?.published ? "checked" : ""}
+          >
+          Đăng công khai
+        </label>
+
+        <div class="form-actions">
+
+          <button id="saveResource" type="submit">
+            ${item ? "Lưu thay đổi" : "Tải lên"}
+          </button>
+
+          <button
+            id="cancelForm"
+            type="button"
+            class="secondary-btn"
+          >
+            Hủy
+          </button>
+
+        </div>
+
+        <p id="uploadStatus" class="status"></p>
+
+      </form>
+
+    </section>
+  `;
 
   document.getElementById("formBack")
     ?.addEventListener("click", showAdminPanel);
@@ -991,15 +1068,26 @@ async function saveResource(event) {
   event.preventDefault();
 
   if (!supabase || !isAdmin || !currentUser) {
-    setStatus("uploadStatus", "Phiên Admin không hợp lệ.", "error");
+    setStatus(
+      "uploadStatus",
+      "Phiên Admin không hợp lệ.",
+      "error"
+    );
     return;
   }
 
   const kind = document.getElementById("resourceKind").value;
-  const title = document.getElementById("resourceTitle").value.trim();
-  const version = document.getElementById("resourceVersion").value.trim();
+
+  const title = document.getElementById("resourceTitle")
+    .value.trim();
+
+  const version = document.getElementById("resourceVersion")
+    .value.trim();
+
   const board = document.getElementById("resourceBoard").value;
-  const selectedFile = document.getElementById("resourceFile").files[0];
+
+  const selectedFile =
+    document.getElementById("resourceFile").files[0];
 
   if (!title) {
     setStatus("uploadStatus", "Hãy nhập tên tài nguyên.", "error");
@@ -1011,15 +1099,25 @@ async function saveResource(event) {
     selectedFile &&
     !selectedFile.name.toLowerCase().endsWith(".bin")
   ) {
-    setStatus("uploadStatus", "Firmware phải có đuôi .bin.", "error");
+    setStatus(
+      "uploadStatus",
+      "Firmware phải có đuôi .bin.",
+      "error"
+    );
     return;
   }
 
-  const videoRaw = document.getElementById("introVideo").value.trim();
+  const videoRaw = document.getElementById("introVideo")
+    .value.trim();
+
   const video = videoRaw ? safeUrl(videoRaw) : "";
 
   if (videoRaw && !video) {
-    setStatus("uploadStatus", "URL video không hợp lệ.", "error");
+    setStatus(
+      "uploadStatus",
+      "URL video không hợp lệ.",
+      "error"
+    );
     return;
   }
 
@@ -1029,15 +1127,24 @@ async function saveResource(event) {
     .filter(Boolean);
 
   if (images.some(url => !safeUrl(url))) {
-    setStatus("uploadStatus", "Có URL ảnh không hợp lệ.", "error");
+    setStatus(
+      "uploadStatus",
+      "Có URL ảnh không hợp lệ.",
+      "error"
+    );
     return;
   }
 
   const instructions =
-    document.getElementById("usageInstructions").value.trim();
+    document.getElementById("usageInstructions")
+      .value.trim();
 
   if (!instructions) {
-    setStatus("uploadStatus", "Hãy nhập hướng dẫn sử dụng.", "error");
+    setStatus(
+      "uploadStatus",
+      "Hãy nhập hướng dẫn sử dụng.",
+      "error"
+    );
     return;
   }
 
@@ -1056,13 +1163,17 @@ async function saveResource(event) {
         .single();
 
       if (result.error) throw result.error;
+
       oldItem = result.data;
     }
 
     let files = getFiles(oldItem).slice();
 
     if (selectedFile) {
-      setStatus("uploadStatus", "Đang tải file lên Storage...");
+      setStatus(
+        "uploadStatus",
+        "Đang tải file lên Storage..."
+      );
 
       const safeName = selectedFile.name.replace(
         /[^a-zA-Z0-9._-]/g,
@@ -1075,7 +1186,8 @@ async function saveResource(event) {
         .storage
         .from(BUCKET)
         .upload(uploadedPath, selectedFile, {
-          contentType: selectedFile.type || "application/octet-stream",
+          contentType:
+            selectedFile.type || "application/octet-stream",
           upsert: false
         });
 
@@ -1092,15 +1204,23 @@ async function saveResource(event) {
       }];
     }
 
-    setStatus("uploadStatus", "Đang lưu dữ liệu...");
+    setStatus(
+      "uploadStatus",
+      "Đang lưu dữ liệu..."
+    );
 
     const record = {
       title,
       version,
       board,
       kind,
-      published: document.getElementById("resourcePublished").checked,
+
+      published: document.getElementById(
+        "resourcePublished"
+      ).checked,
+
       files,
+
       intro_video_url: video || null,
       wiring_images: images,
       usage_instructions: instructions
@@ -1127,19 +1247,33 @@ async function saveResource(event) {
         .filter(Boolean);
 
       if (oldPaths.length) {
-        await supabase.storage.from(BUCKET).remove(oldPaths);
+        const { error: removeError } = await supabase
+          .storage
+          .from(BUCKET)
+          .remove(oldPaths);
+
+        if (removeError) {
+          console.warn(
+            "Không xóa được file cũ:",
+            removeError.message
+          );
+        }
       }
     }
 
     editingId = null;
+
     showAdminPanel();
+
     showMessage("Đã lưu tài nguyên thành công.");
 
   } catch (error) {
     console.error(error);
 
     if (uploadedPath) {
-      await supabase.storage.from(BUCKET).remove([uploadedPath]);
+      await supabase.storage
+        .from(BUCKET)
+        .remove([uploadedPath]);
     }
 
     setStatus(
@@ -1153,7 +1287,7 @@ async function saveResource(event) {
 }
 
 // =====================================
-// DELETE RESOURCE
+// STORAGE PATH
 // =====================================
 
 function getStoragePath(url) {
@@ -1161,7 +1295,9 @@ function getStoragePath(url) {
 
   try {
     const parsed = new URL(url);
+
     const marker = `/storage/v1/object/public/${BUCKET}/`;
+
     const index = parsed.pathname.indexOf(marker);
 
     if (index < 0) return null;
@@ -1169,13 +1305,22 @@ function getStoragePath(url) {
     return decodeURIComponent(
       parsed.pathname.slice(index + marker.length)
     );
+
   } catch {
     return null;
   }
 }
 
+// =====================================
+// DELETE RESOURCE
+// =====================================
+
 async function deleteResource(item) {
-  if (!confirm(`Bạn muốn xóa "${item.title}"?`)) return;
+  if (!isAdmin) return;
+
+  if (!confirm(`Bạn muốn xóa "${item.title}"?`)) {
+    return;
+  }
 
   const { error } = await supabase
     .from("resources")
@@ -1198,11 +1343,15 @@ async function deleteResource(item) {
       .remove(paths);
 
     if (storageError) {
-      console.warn("Không xóa được file Storage:", storageError.message);
+      console.warn(
+        "Không xóa được file Storage:",
+        storageError.message
+      );
     }
   }
 
   showAdminPanel();
+
   showMessage("Đã xóa tài nguyên.");
 }
 
@@ -1211,6 +1360,8 @@ async function deleteResource(item) {
 // =====================================
 
 async function logoutAdmin() {
+  if (!supabase) return;
+
   await supabase.auth.signOut();
 
   currentUser = null;
@@ -1240,6 +1391,7 @@ async function initialize() {
 
       if (!isAdmin) {
         currentUser = null;
+
         await supabase.auth.signOut();
       }
     }
@@ -1254,6 +1406,10 @@ async function initialize() {
 
   showHome();
 }
+
+// =====================================
+// START ESPDIY
+// =====================================
 
 initialize();
 
