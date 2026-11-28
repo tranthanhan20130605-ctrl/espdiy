@@ -62,7 +62,70 @@ function safeUrl(value) {
     return "";
   }
 }
+function getVideoEmbed(url) {
+  try {
+    const parsed = new URL(url);
 
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+
+    const host = parsed.hostname.replace(/^www\./, "");
+
+    // YouTube
+    if (
+      host === "youtube.com" ||
+      host === "m.youtube.com" ||
+      host === "youtu.be" ||
+      host === "youtube-nocookie.com"
+    ) {
+      let id = "";
+
+      if (host === "youtu.be") {
+        id = parsed.pathname.split("/")[1] || "";
+      } else {
+        id =
+          parsed.searchParams.get("v") ||
+          parsed.pathname.match(/\/(?:embed|shorts|live)\/([^/?]+)/)?.[1] ||
+          "";
+      }
+
+      if (!/^[a-zA-Z0-9_-]{11}$/.test(id)) return null;
+
+      return {
+        type: "iframe",
+        url: `https://www.youtube-nocookie.com/embed/${id}`
+      };
+    }
+
+    // Google Drive
+    if (host === "drive.google.com") {
+      const id =
+        parsed.pathname.match(/\/file\/d\/([^/]+)/)?.[1] ||
+        parsed.searchParams.get("id");
+
+      if (!id || !/^[a-zA-Z0-9_-]+$/.test(id)) return null;
+
+      return {
+        type: "iframe",
+        url: `https://drive.google.com/file/d/${id}/preview`
+      };
+    }
+
+    // Direct video file
+    if (/\.(mp4|webm|ogg)$/i.test(parsed.pathname)) {
+      return {
+        type: "video",
+        url: parsed.href
+      };
+    }
+
+    return null;
+
+  } catch {
+    return null;
+  }
+}
 function makeId() {
   return globalThis.crypto?.randomUUID?.()
     || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -262,7 +325,7 @@ function showDetail(item) {
     ? item.wiring_images
     : [];
 
-  const video = safeUrl(item.intro_video_url || "");
+  const video = getVideoEmbed(item.intro_video_url || "");
 
   content.innerHTML = `
     <section class="detail-page">
@@ -352,18 +415,32 @@ function showDetail(item) {
 
       <section class="detail-box">
         <h3>1. Video giới thiệu</h3>
-
-        ${
-          video
-            ? `
-              <div class="media-frame">
-                <video controls preload="metadata"
-                  src="${escapeHTML(video)}">
-                </video>
-              </div>
-            `
-            : "<p class='muted'>Chưa có video.</p>"
-        }
+${
+  video
+    ? video.type === "iframe"
+      ? `
+        <div class="media-frame">
+          <iframe
+            src="${escapeHTML(video.url)}"
+            title="Video giới thiệu ESPDIY"
+            width="100%"
+            height="400"
+            allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture"
+            allowfullscreen
+            loading="lazy">
+          </iframe>
+        </div>
+      `
+      : `
+        <div class="media-frame">
+          <video controls preload="metadata">
+            <source src="${escapeHTML(video.url)}">
+            Trình duyệt không hỗ trợ video.
+          </video>
+        </div>
+      `
+    : "<p class='muted'>Link video không hợp lệ hoặc chưa có video.</p>"
+}
       </section>
 
       <section class="detail-box">
