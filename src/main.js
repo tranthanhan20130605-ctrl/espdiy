@@ -78,6 +78,63 @@ function getFiles(item) {
 }
 
 // =====================================
+// GOOGLE DRIVE MEDIA
+// =====================================
+
+// Lấy mã tệp từ link Google Drive
+function getDriveFileId(value) {
+  try {
+    const safe = safeUrl(value);
+    if (!safe) return "";
+
+    const url = new URL(safe);
+
+    if (url.hostname !== "drive.google.com") {
+      return "";
+    }
+
+    const pathMatch = url.pathname.match(/\/file\/d\/([^/]+)/);
+
+    const id =
+      pathMatch?.[1] ||
+      url.searchParams.get("id") ||
+      "";
+
+    return /^[a-zA-Z0-9_-]+$/.test(id) ? id : "";
+
+  } catch {
+    return "";
+  }
+}
+
+// Tạo link nhúng video Google Drive
+function getDriveVideoUrl(value) {
+  const id = getDriveFileId(value);
+
+  if (!id) return "";
+
+  return `https://drive.google.com/file/d/${encodeURIComponent(id)}/preview`;
+}
+
+// Tạo link hiển thị ảnh Google Drive
+function getDriveImageUrl(value) {
+  const id = getDriveFileId(value);
+
+  if (!id) return value;
+
+  return `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w1600`;
+}
+
+// Link ảnh dự phòng
+function getDriveImageFallback(value) {
+  const id = getDriveFileId(value);
+
+  if (!id) return "";
+
+  return `https://drive.google.com/uc?export=view&id=${encodeURIComponent(id)}`;
+}
+
+// =====================================
 // NAVIGATION
 // =====================================
 
@@ -266,10 +323,6 @@ function renderResourceCards(kind) {
 }
 
 // =====================================
-// END PART 1
-// =====================================
-
-// =====================================
 // RESOURCE DETAIL
 // =====================================
 
@@ -283,6 +336,43 @@ function showDetail(item) {
     : [];
 
   const video = safeUrl(item.intro_video_url || "");
+
+  // Nếu là Google Drive thì dùng iframe.
+  // Nếu là link video trực tiếp thì dùng video.
+  const driveVideo = getDriveVideoUrl(video);
+
+  const videoHTML = video
+    ? driveVideo
+      ? `
+        <div class="media-frame">
+          <iframe
+            src="${escapeHTML(driveVideo)}"
+            title="Video giới thiệu ESPDIY"
+            width="100%"
+            height="360"
+            allow="autoplay; fullscreen; picture-in-picture"
+            allowfullscreen
+            loading="lazy"
+            style="
+              width:100%;
+              max-width:100%;
+              border:0;
+              display:block;
+            "
+          ></iframe>
+        </div>
+      `
+      : `
+        <div class="media-frame">
+          <video
+            controls
+            preload="metadata"
+            src="${escapeHTML(video)}"
+            style="width:100%; max-width:100%; display:block;"
+          ></video>
+        </div>
+      `
+    : "<p class='muted'>Chưa có video.</p>";
 
   content.innerHTML = `
     <section class="detail-page">
@@ -380,19 +470,7 @@ function showDetail(item) {
       <section class="detail-box">
         <h3>1. Video giới thiệu</h3>
 
-        ${
-          video
-            ? `
-              <div class="media-frame">
-                <video
-                  controls
-                  preload="metadata"
-                  src="${escapeHTML(video)}"
-                ></video>
-              </div>
-            `
-            : "<p class='muted'>Chưa có video.</p>"
-        }
+        ${videoHTML}
       </section>
 
       <section class="detail-box">
@@ -405,11 +483,27 @@ function showDetail(item) {
 
                 if (!valid) return "";
 
+                const imageUrl = getDriveImageUrl(valid);
+                const fallbackUrl = getDriveImageFallback(valid);
+
                 return `
                   <div class="media-frame">
                     <img
-                      src="${escapeHTML(valid)}"
+                      src="${escapeHTML(imageUrl)}"
                       alt="Sơ đồ đấu dây"
+                      loading="lazy"
+                      style="
+                        width:100%;
+                        max-width:100%;
+                        height:auto;
+                        display:block;
+                        object-fit:contain;
+                      "
+                      ${
+                        fallbackUrl
+                          ? `data-drive-fallback="${escapeHTML(fallbackUrl)}"`
+                          : ""
+                      }
                     >
                   </div>
                 `;
@@ -438,6 +532,17 @@ function showDetail(item) {
 
     </section>
   `;
+
+  // Ảnh Google Drive: nếu thumbnail lỗi thì thử URL dự phòng.
+  content.querySelectorAll("img[data-drive-fallback]").forEach(img => {
+    img.addEventListener("error", () => {
+      const fallback = img.dataset.driveFallback;
+
+      if (fallback && img.src !== fallback) {
+        img.src = fallback;
+      }
+    }, { once: true });
+  });
 
   document.getElementById("backButton")
     ?.addEventListener("click", () => showList(item.kind));
@@ -612,10 +717,6 @@ async function flashFirmware() {
 }
 
 // =====================================
-// END PART 2
-// =====================================
-
-// =====================================
 // ADMIN LOGIN
 // =====================================
 
@@ -763,7 +864,9 @@ function showAdminPanel() {
           Đăng xuất
         </button>
 
-      </div>
+      </d
+
+iv>
 
       <div id="adminResources">
         <p class="muted">Đang tải...</p>
@@ -1003,14 +1106,17 @@ function showResourceForm(item = null, forcedKind = "firmware") {
           id="introVideo"
           type="url"
           value="${escapeHTML(item?.intro_video_url || "")}"
-          placeholder="https://..."
+          placeholder="https://drive.google.com/file/d/..."
         >
 
         <label>
           URL ảnh sơ đồ đấu dây (mỗi dòng một URL)
         </label>
 
-        <textarea id="wiringImages">${escapeHTML(imageText)}</textarea>
+        <textarea
+          id="wiringImages"
+          placeholder="https://drive.google.com/file/d/..."
+        >${escapeHTML(imageText)}</textarea>
 
         <label>Hướng dẫn sử dụng *</label>
 
@@ -1412,4 +1518,3 @@ async function initialize() {
 // =====================================
 
 initialize();
-
