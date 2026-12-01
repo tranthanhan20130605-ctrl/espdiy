@@ -557,48 +557,59 @@ function showDetail(item) {
 // =====================================
 // FLASH FIRMWARE
 // =====================================
+
 async function flashFirmware() {
   const button = document.getElementById("flashButton");
   const log = document.getElementById("flashLog");
-  const status = document.getElementById("flashStatus");
 
   if (!button || !log || !currentResource || button.disabled) return;
 
   const files = getFiles(currentResource);
-  const select = document.getElementById("flashFileSelect");
-  const index = Number(select?.value ?? 0);
+
+  const index = Number(
+    document.getElementById("flashFileSelect")?.value ?? 0
+  );
+
   const file = files[index];
 
   const addressText =
     document.getElementById("flashAddress")?.value.trim() || "";
 
   const address = Number.parseInt(addressText, 16);
-  const is8266 = /ESP8266/i.test(currentResource.board || "");
 
+  const board = currentResource.board || "";
+  const is8266 = /ESP8266/i.test(board);
+
+  // Kiểm tra trình duyệt
   if (!("serial" in navigator)) {
     setStatus(
       "flashStatus",
-      "Hãy sử dụng Chrome hoặc Edge trên máy tính có Web Serial.",
+      "Hãy sử dụng Chrome hoặc Edge hỗ trợ Web Serial.",
       "error"
     );
     return;
   }
 
+  // Kiểm tra file và địa chỉ
   if (
     !file?.url ||
     !Number.isSafeInteger(address) ||
     address < 0 ||
     !/^0x[0-9a-f]+$/i.test(addressText)
   ) {
-    setStatus("flashStatus", "File hoặc địa chỉ ghi không hợp lệ.", "error");
+    setStatus(
+      "flashStatus",
+      "File hoặc địa chỉ ghi không hợp lệ.",
+      "error"
+    );
     return;
   }
 
-  // Firmware ESP8266 Arduino hoàn chỉnh mặc định ghi tại 0x00000.
-  if (is8266 && address !== 0x00000) {
+  // ESP8266 firmware hoàn chỉnh từ Arduino IDE
+  if (is8266 && address !== 0) {
     setStatus(
       "flashStatus",
-      "Firmware ESP8266 này đang được cấu hình ghi tại 0x00000. Hãy kiểm tra địa chỉ.",
+      "ESP8266 firmware hoàn chỉnh cần được kiểm tra tại địa chỉ 0x00000.",
       "error"
     );
     return;
@@ -610,47 +621,73 @@ async function flashFirmware() {
   let transport = null;
   let loader = null;
   let writeCompleted = false;
-  let resetCompleted = false;
 
   try {
-    // 1. Tải firmware
+    // =================================
+    // 1. TẢI FIRMWARE
+    // =================================
     setStatus("flashStatus", "Đang tải firmware...");
 
     const url = safeUrl(file.url);
-    if (!url) throw new Error("Đường dẫn BIN không hợp lệ.");
+
+    if (!url) {
+      throw new Error("Đường dẫn firmware không hợp lệ.");
+    }
 
     const response = await fetch(url);
 
     if (!response.ok) {
-      throw new Error(`Không tải được BIN: HTTP ${response.status}`);
+      throw new Error(
+        `Không tải được firmware: HTTP ${response.status}`
+      );
     }
 
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    const buffer = await response.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
 
     if (bytes.length === 0) {
       throw new Error("File BIN rỗng.");
     }
 
-    // ESP8266 Arduino firmware image thường bắt đầu bằng 0xE9.
+    // Kiểm tra header ESP8266
     if (is8266 && bytes[0] !== 0xE9) {
       throw new Error(
-        `Header BIN không đúng định dạng ESP8266. Byte đầu: 0x${bytes[0].toString(16).padStart(2, "0").toUpperCase()}`
+        "Header không hợp lệ cho firmware ESP8266. Byte đầu: 0x" +
+        bytes[0].toString(16).padStart(2, "0").toUpperCase()
       );
     }
 
-    const header = Array.from(bytes.slice(0, 8))
-      .map(value => value.toString(16).padStart(2, "0"))
-      .join(" ");
+    // Chuyển Uint8Array thành binary string
+    // Dành cho API esptool-js cũ
+    let binary = "";
+    const chunkSize = 0x8000;
+
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(
+        ...bytes.subarray(i, i + chunkSize)
+      );
+    }
 
     log.textContent += `Tên file: ${file.name || "Firmware"}\n`;
     log.textContent += `Dung lượng: ${bytes.length} bytes\n`;
-    log.textContent += `Header: ${header}\n`;
-    log.textContent += `Địa chỉ ghi: 0x${address.toString(16).toUpperCase()}\n\n`;
+    log.textContent += `Địa chỉ ghi: 0x${address.toString(16).toUpperCase()}\n`;
+    log.textContent += `Header: ${
+      Array.from(bytes.slice(0, 8))
+        .map(value => value.toString(16).padStart(2, "0"))
+        .join(" ")
+    }\n\n`;
 
-    // 2. Chọn cổng USB
-    setStatus("flashStatus", "Hãy chọn cổng USB của ESP.");
+    // =================================
+    // 2. KẾT NỐI ESP
+    // =================================
+
+    setStatus(
+      "flashStatus",
+      "Hãy chọn cổng USB của ESP."
+    );
 
     const port = await navigator.serial.requestPort();
+
     transport = new Transport(port);
 
     const terminal = {
@@ -661,11 +698,16 @@ async function flashFirmware() {
       },
 
       write(value) {
-        if (value) log.textContent += value;
+        if (value) {
+          log.textContent += value;
+        }
       }
     };
 
-    // 3. Nhận diện chip
+    // =================================
+    // 3. NHẬN DIỆN CHIP
+    // =================================
+
     loader = new ESPLoader({
       transport,
       baudrate: 115200,
@@ -678,53 +720,64 @@ async function flashFirmware() {
 
     if (is8266 && !/ESP8266/i.test(String(chip))) {
       throw new Error(
-        `Bo mạch được chọn là ESP8266 nhưng chip nhận diện là ${chip}.`
+        `Đã chọn ESP8266 nhưng chip thực tế là ${chip}.`
       );
     }
 
-    // 4. Ghi firmware
-    setStatus("flashStatus", "Đang ghi firmware...");
+    // =================================
+    // 4. GHI FIRMWARE
+    // =================================
+
+    setStatus(
+      "flashStatus",
+      "Đã kết nối. Đang ghi firmware..."
+    );
 
     await loader.writeFlash({
       fileArray: [{
-        data: bytes,
-        address
+        data: binary,
+        address: address
       }],
 
       flashSize: "keep",
       eraseAll: false,
       compress: true,
 
-      reportProgress: (_fileIndex, written, total) => {
-        const percent = total > 0
-          ? Math.min(100, Math.round((written / total) * 100))
-          : 0;
-
+      reportProgress: (_fileIndex, progress) => {
         setStatus(
           "flashStatus",
-          `Đang ghi firmware: ${percent}%`
+          `Đang ghi firmware: ${Math.round(progress)}%`
         );
       }
     });
 
     writeCompleted = true;
-    log.textContent += "\nĐã ghi và kiểm tra dữ liệu firmware.\n";
 
-    // 5. Khởi động lại chip sau khi ghi
-    setStatus("flashStatus", "Đang khởi động lại ESP...");
+    log.textContent += "\nGhi firmware hoàn tất.\n";
+
+    // =================================
+    // 5. KHỞI ĐỘNG LẠI ESP
+    // =================================
+
+    setStatus(
+      "flashStatus",
+      "Đang khởi động lại ESP..."
+    );
 
     await loader.after("hard_reset");
-    resetCompleted = true;
 
     log.textContent += "Đã gửi lệnh khởi động lại.\n";
 
-    // 6. Đóng kết nối USB
+    // =================================
+    // 6. ĐÓNG KẾT NỐI
+    // =================================
+
     await transport.disconnect();
     transport = null;
 
     setStatus(
       "flashStatus",
-      "Nạp hoàn tất và đã gửi lệnh khởi động lại ESP.",
+      "Đã ghi firmware và gửi lệnh khởi động lại thành công.",
       "success"
     );
 
@@ -736,10 +789,8 @@ async function flashFirmware() {
     setStatus(
       "flashStatus",
       writeCompleted
-        ? resetCompleted
-          ? "Đã ghi firmware nhưng có lỗi khi đóng kết nối: " + message
-          : "Đã ghi firmware nhưng chưa xác nhận khởi động lại: " + message
-        : "Nạp thất bại: " + message,
+        ? "Đã ghi firmware nhưng có lỗi khi khởi động lại: " + message
+        : "Nạp firmware thất bại: " + message,
       "error"
     );
 
