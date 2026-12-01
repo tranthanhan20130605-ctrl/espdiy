@@ -557,12 +557,12 @@ function showDetail(item) {
 // =====================================
 // FLASH FIRMWARE
 // =====================================
-
 async function flashFirmware() {
   const button = document.getElementById("flashButton");
   const log = document.getElementById("flashLog");
 
   if (!button || !log || !currentResource) return;
+  if (button.disabled) return;
 
   const files = getFiles(currentResource);
 
@@ -580,7 +580,7 @@ async function flashFirmware() {
   if (!("serial" in navigator)) {
     setStatus(
       "flashStatus",
-      "Trình duyệt không hỗ trợ Web Serial. Hãy thử Chrome hoặc Edge trên máy tính.",
+      "Trình duyệt không hỗ trợ Web Serial. Hãy dùng Chrome hoặc Edge.",
       "error"
     );
     return;
@@ -604,8 +604,11 @@ async function flashFirmware() {
   log.textContent = "";
 
   let transport = null;
+  let loader = null;
+  let writeCompleted = false;
 
   try {
+    // 1. Tải firmware
     setStatus("flashStatus", "Đang tải firmware...");
 
     const response = await fetch(file.url);
@@ -617,6 +620,11 @@ async function flashFirmware() {
     }
 
     const buffer = await response.arrayBuffer();
+
+    if (!buffer.byteLength) {
+      throw new Error("File BIN rỗng.");
+    }
+
     const bytes = new Uint8Array(buffer);
 
     let binary = "";
@@ -630,9 +638,10 @@ async function flashFirmware() {
 
     const base64 = btoa(binary);
 
+    // 2. Kết nối USB
     setStatus(
       "flashStatus",
-      "Hãy chọn cổng USB của bo mạch."
+      "Hãy chọn cổng USB của ESP."
     );
 
     const port = await navigator.serial.requestPort();
@@ -653,7 +662,8 @@ async function flashFirmware() {
       }
     };
 
-    const loader = new ESPLoader({
+    // 3. Khởi tạo esptool
+    loader = new ESPLoader({
       transport,
       baudrate: 115200,
       terminal
@@ -661,13 +671,14 @@ async function flashFirmware() {
 
     const chip = await loader.main();
 
-    log.textContent += `Chip nhận diện: ${chip}\n`;
+    log.textContent += `\nChip nhận diện: ${chip}\n`;
 
     setStatus(
       "flashStatus",
-      "Đã kết nối. Đang ghi firmware. Không rút cáp USB."
+      "Đã kết nối. Đang ghi firmware..."
     );
 
+    // 4. Ghi firmware
     await loader.writeFlash({
       fileArray: [{
         data: base64,
@@ -686,9 +697,31 @@ async function flashFirmware() {
       }
     });
 
+    writeCompleted = true;
+
+    log.textContent +=
+      "\nĐã hoàn tất ghi firmware. Đang kết thúc phiên nạp...\n";
+
     setStatus(
       "flashStatus",
-      "Quá trình ghi đã hoàn tất. Hãy khởi động lại bo mạch.",
+      "Ghi firmware hoàn tất. Đang khởi động lại ESP..."
+    );
+
+    // 5. Cho thiết bị một khoảng ngắn để hoàn tất phản hồi
+    await new Promise(resolve => setTimeout(resolve, 500));
+
+    // 6. Ngắt kết nối
+    if (transport) {
+      await transport.disconnect();
+      transport = null;
+    }
+
+    log.textContent +=
+      "\nĐã đóng kết nối USB.\n";
+
+    setStatus(
+      "flashStatus",
+      "Đã ghi firmware thành công. Hãy kiểm tra ESP.",
       "success"
     );
 
@@ -697,25 +730,34 @@ async function flashFirmware() {
 
     setStatus(
       "flashStatus",
-      "Nạp thất bại: " + (error.message || error),
+      (writeCompleted
+        ? "Firmware đã ghi xong nhưng lỗi khi kết thúc kết nối: "
+        : "Nạp thất bại: ") +
+      (error.message || error),
       "error"
     );
 
-    log.textContent += "\n" + (error.stack || error);
+    log.textContent +=
+      "\nLỖI: " + (error.stack || error);
 
   } finally {
-    try {
-      if (transport) {
+    // 7. Chỉ dọn kết nối nếu vẫn còn
+    if (transport) {
+      try {
         await transport.disconnect();
+      } catch (error) {
+        console.warn(
+          "Lỗi đóng USB:",
+          error
+        );
       }
-    } catch (error) {
-      console.warn("USB disconnect:", error);
+
+      transport = null;
     }
 
     button.disabled = false;
   }
 }
-
 // =====================================
 // ADMIN LOGIN
 // =====================================
