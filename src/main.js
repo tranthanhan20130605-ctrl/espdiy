@@ -557,7 +557,6 @@ function showDetail(item) {
 // =====================================
 // FLASH FIRMWARE
 // =====================================
-
 async function flashFirmware() {
   const button = document.getElementById("flashButton");
   const log = document.getElementById("flashLog");
@@ -565,22 +564,48 @@ async function flashFirmware() {
   if (!button || !log || !currentResource || button.disabled) return;
 
   const files = getFiles(currentResource);
-
   const index = Number(
     document.getElementById("flashFileSelect")?.value ?? 0
   );
 
   const file = files[index];
-
+  const board = currentResource.board || "";
   const addressText =
     document.getElementById("flashAddress")?.value.trim() || "";
 
   const address = Number.parseInt(addressText, 16);
 
-  const board = currentResource.board || "";
-  const is8266 = /ESP8266/i.test(board);
+  // Mã chip theo loại bo mạch người đăng đã chọn.
+  // Đây là mã hiển thị/tham chiếu, không phải địa chỉ ghi.
+  const chipCodes = [
+    { pattern: /ESP8266/i, name: "ESP8266", id: null },
+    { pattern: /ESP32-C3/i, name: "ESP32-C3", id: "0x0005" },
+    { pattern: /ESP32-S3/i, name: "ESP32-S3", id: "0x0009" },
+    { pattern: /ESP32-S2/i, name: "ESP32-S2", id: "0x0002" },
+    { pattern: /ESP32-C2/i, name: "ESP32-C2", id: "0x000C" },
+    { pattern: /ESP32-C6/i, name: "ESP32-C6", id: "0x000D" },
+    { pattern: /ESP32-H2/i, name: "ESP32-H2", id: "0x0010" },
+    { pattern: /ESP32 DevKit V1|ESP32$/i, name: "ESP32", id: "0x0000" }
+  ];
 
-  // Kiểm tra trình duyệt
+  const selectedChip = chipCodes.find(item =>
+    item.pattern.test(board)
+  );
+
+  if (!selectedChip) {
+    setStatus(
+      "flashStatus",
+      "Loại bo mạch chưa được hỗ trợ.",
+      "error"
+    );
+    return;
+  }
+
+  const is8266 = selectedChip.name === "ESP8266";
+
+  // Địa chỉ ứng dụng cho file .ino.bin Arduino.
+  const expectedAddress = is8266 ? 0x00000 : 0x10000;
+
   if (!("serial" in navigator)) {
     setStatus(
       "flashStatus",
@@ -590,7 +615,6 @@ async function flashFirmware() {
     return;
   }
 
-  // Kiểm tra file và địa chỉ
   if (
     !file?.url ||
     !Number.isSafeInteger(address) ||
@@ -605,11 +629,10 @@ async function flashFirmware() {
     return;
   }
 
-  // ESP8266 firmware hoàn chỉnh từ Arduino IDE
-  if (is8266 && address !== 0) {
+  if (address !== expectedAddress) {
     setStatus(
       "flashStatus",
-      "ESP8266 firmware hoàn chỉnh cần được kiểm tra tại địa chỉ 0x00000.",
+      `Địa chỉ mặc định cho ${selectedChip.name} là 0x${expectedAddress.toString(16).toUpperCase()}.`,
       "error"
     );
     return;
@@ -619,27 +642,19 @@ async function flashFirmware() {
   log.textContent = "";
 
   let transport = null;
-  let loader = null;
   let writeCompleted = false;
 
   try {
-    // =================================
     // 1. TẢI FIRMWARE
-    // =================================
     setStatus("flashStatus", "Đang tải firmware...");
 
     const url = safeUrl(file.url);
-
-    if (!url) {
-      throw new Error("Đường dẫn firmware không hợp lệ.");
-    }
+    if (!url) throw new Error("Đường dẫn firmware không hợp lệ.");
 
     const response = await fetch(url);
 
     if (!response.ok) {
-      throw new Error(
-        `Không tải được firmware: HTTP ${response.status}`
-      );
+      throw new Error(`Không tải được firmware: HTTP ${response.status}`);
     }
 
     const buffer = await response.arrayBuffer();
@@ -649,16 +664,15 @@ async function flashFirmware() {
       throw new Error("File BIN rỗng.");
     }
 
-    // Kiểm tra header ESP8266
-    if (is8266 && bytes[0] !== 0xE9) {
+    // Kiểm tra header ảnh firmware.
+    if (bytes[0] !== 0xE9) {
       throw new Error(
-        "Header không hợp lệ cho firmware ESP8266. Byte đầu: 0x" +
+        "Header BIN không hợp lệ. Byte đầu: 0x" +
         bytes[0].toString(16).padStart(2, "0").toUpperCase()
       );
     }
 
-    // Chuyển Uint8Array thành binary string
-    // Dành cho API esptool-js cũ
+    // Chuyển sang binary string cho esptool-js 0.5.7.
     let binary = "";
     const chunkSize = 0x8000;
 
@@ -668,6 +682,8 @@ async function flashFirmware() {
       );
     }
 
+    log.textContent += `Bo mạch đã chọn: ${selectedChip.name}\n`;
+    log.textContent += `Chip ID: ${selectedChip.id || "Không áp dụng"}\n`;
     log.textContent += `Tên file: ${file.name || "Firmware"}\n`;
     log.textContent += `Dung lượng: ${bytes.length} bytes\n`;
     log.textContent += `Địa chỉ ghi: 0x${address.toString(16).toUpperCase()}\n`;
@@ -677,57 +693,37 @@ async function flashFirmware() {
         .join(" ")
     }\n\n`;
 
-    // =================================
-    // 2. KẾT NỐI ESP
-    // =================================
-
-    setStatus(
-      "flashStatus",
-      "Hãy chọn cổng USB của ESP."
-    );
+    // 2. KẾT NỐI USB
+    setStatus("flashStatus", "Hãy chọn cổng USB của ESP.");
 
     const port = await navigator.serial.requestPort();
-
     transport = new Transport(port);
 
     const terminal = {
       clean() {},
-
       writeLine(value) {
         log.textContent += value + "\n";
       },
-
       write(value) {
-        if (value) {
-          log.textContent += value;
-        }
+        if (value) log.textContent += value;
       }
     };
 
-    // =================================
-    // 3. NHẬN DIỆN CHIP
-    // =================================
-
-    loader = new ESPLoader({
+    // 3. KHỞI TẠO ESPLoader
+    const loader = new ESPLoader({
       transport,
       baudrate: 115200,
       terminal
     });
 
-    const chip = await loader.main();
+    // Thư viện cần đọc chip thực tế để chọn giao thức
+    // và stub phù hợp. Việc chọn bo mạch trên ESPDIY
+    // vẫn do người đăng quyết định.
+    const actualChip = await loader.main();
 
-    log.textContent += `\nChip nhận diện: ${chip}\n`;
+    log.textContent += `Chip giao tiếp: ${actualChip}\n`;
 
-    if (is8266 && !/ESP8266/i.test(String(chip))) {
-      throw new Error(
-        `Đã chọn ESP8266 nhưng chip thực tế là ${chip}.`
-      );
-    }
-
-    // =================================
     // 4. GHI FIRMWARE
-    // =================================
-
     setStatus(
       "flashStatus",
       "Đã kết nối. Đang ghi firmware..."
@@ -743,41 +739,37 @@ async function flashFirmware() {
       eraseAll: false,
       compress: true,
 
-      reportProgress: (_fileIndex, progress) => {
+      // esptool-js 0.5.7:
+      // progress callback = (fileIndex, written, total)
+      reportProgress: (_fileIndex, written, total) => {
+        const percent = total > 0
+          ? Math.min(100, Math.round(written / total * 100))
+          : 0;
+
         setStatus(
           "flashStatus",
-          `Đang ghi firmware: ${Math.round(progress)}%`
+          `Đang ghi firmware: ${percent}%`
         );
       }
     });
 
     writeCompleted = true;
-
     log.textContent += "\nGhi firmware hoàn tất.\n";
 
-    // =================================
-    // 5. KHỞI ĐỘNG LẠI ESP
-    // =================================
-
-    setStatus(
-      "flashStatus",
-      "Đang khởi động lại ESP..."
-    );
+    // 5. RESET ESP
+    setStatus("flashStatus", "Đang khởi động lại ESP...");
 
     await loader.after("hard_reset");
 
-    log.textContent += "Đã gửi lệnh khởi động lại.\n";
+    log.textContent += "Đã gửi lệnh hard reset.\n";
 
-    // =================================
-    // 6. ĐÓNG KẾT NỐI
-    // =================================
-
+    // 6. ĐÓNG USB
     await transport.disconnect();
     transport = null;
 
     setStatus(
       "flashStatus",
-      "Đã ghi firmware và gửi lệnh khởi động lại thành công.",
+      "Ghi firmware hoàn tất. Đã gửi lệnh khởi động lại.",
       "success"
     );
 
@@ -789,7 +781,7 @@ async function flashFirmware() {
     setStatus(
       "flashStatus",
       writeCompleted
-        ? "Đã ghi firmware nhưng có lỗi khi khởi động lại: " + message
+        ? "Đã ghi xong nhưng có lỗi khi khởi động lại: " + message
         : "Nạp firmware thất bại: " + message,
       "error"
     );
